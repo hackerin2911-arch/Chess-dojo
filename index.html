@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Chess Dojo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="chess.js"></script><script src="openings.js"></script>
+<style>
+:root{--bg:#f6f4ef;--card:#fff;--ink:#1d1d1b;--mut:#6b6a65;--acc:#2f6f4f;--ln:#dcd8cf;--lt:#eeeed2;--dk:#6b8e5a;--hl:rgba(255,213,0,.45);color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#171815;--card:#22231f;--ink:#ecebe4;--mut:#9c9a90;--acc:#6fc596;--ln:#3a3b35;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:520px;margin:0 auto;padding:12px}h1{font-size:20px;margin:4px 0 10px}
+#bd{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;aspect-ratio:1;border-radius:8px;overflow:hidden;border:1px solid var(--ln);touch-action:none;user-select:none}
+.sq{position:relative;min-width:0;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:min(9vw,44px);line-height:1}
+.l{background:var(--lt)}.d{background:var(--dk)}
+.sq.h::before{content:"";position:absolute;inset:0;background:var(--hl)}
+.sq.t::after{content:"";position:absolute;width:28%;height:28%;border-radius:50%;background:rgba(0,0,0,.28)}
+.sq span{position:relative;z-index:1}
+.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 0 1px #000}.b{color:#111;text-shadow:0 0 1px #fff}
+#gh{position:fixed;z-index:9;pointer-events:none;font-size:52px;line-height:1;transform:translate(-50%,-60%)}
+#st{margin:8px 0 0;color:var(--mut);font-size:14px;min-height:20px}#op{font-size:14px;font-weight:600;min-height:20px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+button,select{font:inherit;font-size:14px;padding:8px 12px;border-radius:8px;border:1px solid var(--ln);background:var(--card);color:var(--ink)}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+#rv{background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:12px;white-space:pre-wrap;font-size:15px;display:none}
+</style></head><body><main>
+<h1>♞ Chess Dojo</h1>
+<div id="bd"></div><div id="gh"></div>
+<div id="st"></div><div id="op"></div>
+<div class="row"><button class="p" id="nw">New game</button><button id="un">Undo</button><button id="hn">Hint</button><button id="fl">Play as <span id="sd">White</span></button></div>
+<div class="row"><select id="lv"><option value="1">Bot: Beginner</option><option value="2">Bot: ~1400</option><option value="3" selected>Bot: ~1700</option><option value="4">Bot: ~2000</option><option value="5">Bot: ~2400</option><option value="6">Bot: Full strength</option></select><button class="p" id="rb">Review my game</button></div>
+<div id="rv"></div>
+</main>
+<script>
+const G=new Chess(),$=s=>document.querySelector(s),bd=$('#bd');
+let me='w',flip=false,sel=null,last=null,hint=null,busy=false,lvl=3,drag=null;
+const U={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'},ELO={2:1400,3:1700,4:2000,5:2400};
+/* ---- engine ---- */
+const sf=new Worker('stockfish-19-lite-single.js');let wait=null,q=Promise.resolve();
+sf.onmessage=e=>{if(wait&&typeof e.data==='string')wait(e.data)};
+const send=c=>sf.postMessage(c);
+function run(fen,go){return new Promise(res=>{let cp=0,mate=null;wait=l=>{if(l.startsWith('info')){const m=l.match(/score (cp|mate) (-?\d+)/);if(m){if(m[1]==='cp'){cp=+m[2];mate=null}else mate=+m[2]}}else if(l.startsWith('bestmove')){wait=null;res({best:l.split(' ')[1],cp,mate})}};send('position fen '+fen);send(go)})}
+const S=(f,g)=>q=q.then(()=>run(f,g));
+send('uci');send('isready');setLv();
+function setLv(){const lim=lvl>1&&lvl<6;send('setoption name UCI_LimitStrength value '+lim);if(lim)send('setoption name UCI_Elo value '+ELO[lvl]);send('setoption name Skill Level value '+(lvl===1?0:20))}
+const wcp=(fen,r)=>{if(r.best==='(none)')return G.constructor&&new Chess(fen).in_checkmate()?(fen.split(' ')[1]==='w'?-3000:3000):0;const s=fen.split(' ')[1]==='w'?1:-1;return s*(r.mate!==null?(r.mate>0?3000:-3000):r.cp)};
+/* ---- board ---- */
+function render(){bd.innerHTML='';const hl=[...(last||[]),...(hint||[])],tg=sel?G.moves({square:sel,verbose:true}).map(m=>m.to):[];
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){const f=flip?7-c:c,rk=flip?r+1:8-r,n='abcdefgh'[f]+rk,p=G.get(n),e=document.createElement('div');
+e.className='sq '+((f+rk)%2?'l':'d')+(n===sel||hl.includes(n)?' h':'')+(tg.includes(n)?' t':'');e.dataset.sq=n;
+if(p){const s=document.createElement('span');s.className=p.color;s.textContent=U[p.type];if(drag&&drag.from===n)s.style.opacity=.35;e.appendChild(s)}bd.appendChild(e)}
+$('#st').textContent=G.in_checkmate()?'Checkmate — '+(G.turn()==='w'?'Black':'White')+' wins.':G.in_draw()?'Draw.':(G.turn()===me?'Your move':'Bot is thinking…')+(G.in_check()?' (check)':'');
+const sans=G.history().map(s=>s.replace(/[+#]/g,''));let nm='';for(let n=Math.min(sans.length,24);n>0;n--){const o=OPEN[sans.slice(0,n).join(' ')];if(o){nm=o;break}}$('#op').textContent=nm?'📖 '+nm:''}
+function go(a,b){const m=G.moves({square:a,verbose:true}).find(m=>m.to===b);if(!m)return false;G.move({from:a,to:b,promotion:'q'});last=[a,b];sel=null;hint=null;render();if(!G.game_over()&&G.turn()!==me)bot();return true}
+async function bot(){busy=true;const r=await S(G.fen(),'go movetime '+(lvl===1?40:700));const m=r.best;if(m&&m!=='(none)'){G.move({from:m.slice(0,2),to:m.slice(2,4),promotion:m[4]});last=[m.slice(0,2),m.slice(2,4)]}busy=false;render()}
+bd.onpointerdown=e=>{const s=e.target.closest('.sq');if(!s||G.turn()!==me||busy||G.game_over())return;e.preventDefault();const n=s.dataset.sq,p=G.get(n);
+if(sel&&go(sel,n))return;
+if(p&&p.color===me){sel=n;drag={from:n};const g=$('#gh');g.textContent=U[p.type];g.className=p.color;g.style.left=e.clientX+'px';g.style.top=e.clientY+'px';g.style.display='block';render()}else{sel=null;render()}};
+addEventListener('pointermove',e=>{if(!drag)return;const g=$('#gh');g.style.left=e.clientX+'px';g.style.top=e.clientY+'px'});
+addEventListener('pointerup',e=>{if(!drag)return;const f=drag.from;drag=null;$('#gh').style.display='none';const t=document.elementFromPoint(e.clientX,e.clientY),s=t&&t.closest('.sq');if(s&&s.dataset.sq!==f&&go(f,s.dataset.sq))return;render()});
+function reset(){G.reset();sel=last=hint=null;$('#rv').style.display='none';render();if(G.turn()!==me)bot()}
+$('#nw').onclick=reset;$('#un').onclick=()=>{if(busy)return;G.undo();if(G.turn()!==me)G.undo();last=hint=sel=null;render()};
+$('#fl').onclick=()=>{me=me==='w'?'b':'w';flip=me==='b';$('#sd').textContent=me==='w'?'White':'Black';reset()};
+$('#lv').onchange=e=>{lvl=+e.target.value;setLv()};
+$('#hn').onclick=async()=>{if(busy||G.turn()!==me||G.game_over())return;busy=true;const cur=lvl;send('setoption name UCI_LimitStrength value false');send('setoption name Skill Level value 20');const r=await S(G.fen(),'go movetime 500');setLv();busy=false;hint=[r.best.slice(0,2),r.best.slice(2,4)];render()};
+/* ---- review ---- */
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+$('#rb').onclick=async()=>{if(busy)return;const h=G.history({verbose:true});const rv=$('#rv');rv.style.display='block';if(h.length<6){rv.textContent='Play a few more moves first, then I can say something useful.';return}
+busy=true;send('setoption name UCI_LimitStrength value false');send('setoption name Skill Level value 20');
+const g=new Chess(),F=[g.fen()];h.forEach(m=>{g.move({from:m.from,to:m.to,promotion:m.promotion});F.push(g.fen())});
+const E=[],B=[];for(let i=0;i<F.length;i++){rv.textContent='Analyzing with Stockfish… '+(i+1)+'/'+F.length;const r=await S(F[i],'go movetime 150');E[i]=wcp(F[i],r);B[i]=r.best}
+setLv();busy=false;const sg=me==='w'?1:-1,iss=[];let tot=0,mine=0;
+h.forEach((m,i)=>{if(m.color!==me)return;mine++;const loss=Math.max(0,sg*(Math.max(-1000,Math.min(1000,E[i]))-Math.max(-1000,Math.min(1000,E[i+1]))));tot+=loss;if(loss>=70)iss.push({i,loss,san:m.san,b:B[i]})});
+const bl=iss.filter(x=>x.loss>=300).length,mi=iss.filter(x=>x.loss>=150&&x.loss<300).length,ina=iss.length-bl-mi,avg=Math.round(tot/mine);
+const sans=h.map(m=>m.san.replace(/[+#]/g,''));let nm='';for(let n=Math.min(sans.length,24);n>0;n--){const o=OPEN[sans.slice(0,n).join(' ')];if(o){nm=o;break}}
+let t=(G.in_checkmate()?(G.turn()===me?'Tough finish, but let’s see how it happened. ':'Nice finish! '):'Alright, let’s look back at that one. ')+(nm?'You got a '+nm+'. ':'')+'\n\n';
+t+=!iss.length?pick(['Honestly, I couldn’t find a real slip from you. Stockfish was happy with almost every move.','That was clean. No move cost you much at all.']):'Stockfish found '+(bl?bl+' blunder'+(bl>1?'s':'')+(mi||ina?', ':''):'')+(mi?mi+' mistake'+(mi>1?'s':'')+(ina?' and ':''):'')+(ina?ina+' small inaccuracy'+(ina>1?'ies':''):'')+'. On average you gave away about '+(avg/100).toFixed(1)+' pawns per move.';
+const top=iss.sort((a,b)=>b.loss-a.loss).slice(0,3);
+if(top.length){t+='\n\nThe moments that mattered most:';top.forEach(x=>{const c=new Chess(F[x.i]),bm=c.move({from:x.b.slice(0,2),to:x.b.slice(2,4),promotion:x.b[4]});t+='\n\n• Move '+(Math.floor(x.i/2)+1)+', you played '+x.san+'. '+(x.loss>=300?pick(['That one really hurt (about '+(x.loss/100).toFixed(1)+' pawns).','This is where the game swung ('+(x.loss/100).toFixed(1)+' pawns).']):pick(['It wasn’t terrible, but it cost you about '+(x.loss/100).toFixed(1)+' pawns.','A little loose, around '+(x.loss/100).toFixed(1)+' pawns.']))+' The engine preferred '+(bm?bm.san:x.b)+'. Try to see why before moving on.'});
+t+='\n\nTip: start a new game, play that position again and see if you find the better move.'}
+rv.textContent=t};
+render();if(G.turn()!==me)bot();
+</script></body></html>
